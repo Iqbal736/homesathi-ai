@@ -31,7 +31,7 @@ interface YTPlayerLike {
   playVideo: () => void;
   pauseVideo: () => void;
   seekTo: (seconds: number, allowSeekAhead: boolean) => void;
-  loadVideoById: (videoId: string) => void;
+  cueVideoById: (videoId: string) => void;
   destroy: () => void;
 }
 
@@ -152,7 +152,7 @@ export function VideoRecipeStudio({
 
       if (playerRef.current) {
         try {
-          playerRef.current.loadVideoById(videoId);
+          playerRef.current.cueVideoById(videoId);
           return;
         } catch {
           playerRef.current.destroy();
@@ -167,6 +167,7 @@ export function VideoRecipeStudio({
       playerRef.current = new window.YT.Player(targetDiv, {
         videoId,
         playerVars: {
+          autoplay: 0,
           rel: 0,
           modestbranding: 1,
           playsinline: 1,
@@ -208,7 +209,16 @@ export function VideoRecipeStudio({
     };
   }, []);
 
-  const handleJumpToStep = (idx: number, alsoSpeak = false) => {
+  const handleSelectStep = (idx: number, alsoSpeak = false) => {
+    if (!result) return;
+    setActiveStepIdx(idx);
+    const step = result.steps[idx];
+    if (alsoSpeak && step) {
+      onSpeakText(`Step ${idx + 1}. ${step.instruction}`, language);
+    }
+  };
+
+  const handlePlayVideoAtStep = (idx: number) => {
     if (!result) return;
     setActiveStepIdx(idx);
     const step = result.steps[idx];
@@ -219,9 +229,6 @@ export function VideoRecipeStudio({
       } catch {
         // ignore
       }
-    }
-    if (alsoSpeak && step) {
-      onSpeakText(`Step ${idx + 1}. ${step.instruction}`, language);
     }
   };
 
@@ -456,7 +463,7 @@ export function VideoRecipeStudio({
 
               <div className="space-y-2 max-h-[460px] overflow-y-auto pr-1">
                 <p className="text-[11px] font-bold uppercase tracking-wider text-terracotta-600">
-                  Step-by-Step Summary (Tap to Jump in Video)
+                  Step-by-Step Cooking Instructions
                 </p>
                 {result.steps.map((step, i) => {
                   const active = i === activeStepIdx;
@@ -470,7 +477,7 @@ export function VideoRecipeStudio({
                       }`}
                     >
                       <button
-                        onClick={() => handleJumpToStep(i, false)}
+                        onClick={() => handleSelectStep(i, false)}
                         className="w-full text-left flex items-start gap-2.5"
                       >
                         <span
@@ -481,22 +488,29 @@ export function VideoRecipeStudio({
                           }`}
                         >
                           {i + 1}
-                          {step.startSeconds !== undefined
-                            ? ` · ${formatTimestamp(step.startSeconds)}`
-                            : ""}
                         </span>
                         <span className="text-xs leading-relaxed text-[#26201B] font-medium">
                           {step.instruction}
                         </span>
                       </button>
 
-                      <div className="flex items-center justify-between pl-10">
-                        <button
-                          onClick={() => handleJumpToStep(i, true)}
-                          className="inline-flex items-center gap-1 text-[11px] font-bold text-terracotta-600 hover:text-terracotta-700"
-                        >
-                          <Volume2 className="w-3 h-3" /> Read Step
-                        </button>
+                      <div className="flex flex-wrap items-center justify-between gap-2 pl-9">
+                        <div className="flex items-center gap-3">
+                          <button
+                            onClick={() => handleSelectStep(i, true)}
+                            className="inline-flex items-center gap-1 text-[11px] font-bold text-terracotta-600 hover:text-terracotta-700"
+                          >
+                            <Volume2 className="w-3 h-3" /> Read Step
+                          </button>
+                          {result.activeVideoId && step.startSeconds !== undefined && (
+                            <button
+                              onClick={() => handlePlayVideoAtStep(i)}
+                              className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#5C4E43] hover:text-red-600"
+                            >
+                              <Youtube className="w-3 h-3 text-red-600" /> Watch {formatTimestamp(step.startSeconds)}
+                            </button>
+                          )}
+                        </div>
                         {step.timerMinutes && (
                           <button
                             onClick={() =>

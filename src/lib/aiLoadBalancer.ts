@@ -16,7 +16,6 @@ export interface PoolEndpoint {
 const GROQ_MODELS = [
   "openai/gpt-oss-120b",
   "openai/gpt-oss-20b",
-  "llama-3.3-70b-versatile",
 ];
 
 // Persist pools across hot-reloads in the same Node worker

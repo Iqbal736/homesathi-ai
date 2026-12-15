@@ -238,15 +238,25 @@ export function useVoiceAssistant({
     }
 
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const stream = await navigator.mediaDevices.getUserMedia({
+        audio: {
+          echoCancellation: true,
+          noiseSuppression: true,
+          autoGainControl: true,
+        },
+      });
       mediaStreamRef.current = stream;
       audioChunksRef.current = [];
 
-      const mimeType = MediaRecorder.isTypeSupported("audio/webm;codecs=opus")
-        ? "audio/webm;codecs=opus"
-        : MediaRecorder.isTypeSupported("audio/webm")
-        ? "audio/webm"
-        : "";
+      const mimeCandidates = [
+        "audio/webm;codecs=opus",
+        "audio/webm",
+        "audio/mp4",
+        "audio/ogg;codecs=opus",
+        "audio/ogg",
+      ];
+      const mimeType =
+        mimeCandidates.find((m) => MediaRecorder.isTypeSupported(m)) || "";
 
       const recorder = mimeType
         ? new MediaRecorder(stream, { mimeType })
@@ -258,17 +268,94 @@ export function useVoiceAssistant({
         }
       };
 
+      // Silence Auto-Stop (VAD) so mobile users don't have to remember to tap Stop
+      let vadTimer: ReturnType<typeof setInterval> | null = null;
+      let vadAudioCtx: AudioContext | null = null;
+      const cleanupVad = () => {
+        if (vadTimer) {
+          clearInterval(vadTimer);
+          vadTimer = null;
+        }
+        if (vadAudioCtx) {
+          vadAudioCtx.close().catch(() => {});
+          vadAudioCtx = null;
+        }
+      };
+
+      try {
+        const AudioCtx =
+          window.AudioContext ||
+          (window as unknown as { webkitAudioContext: typeof AudioContext })
+            .webkitAudioContext;
+        if (AudioCtx) {
+          vadAudioCtx = new AudioCtx();
+          const source = vadAudioCtx.createMediaStreamSource(stream);
+          const analyser = vadAudioCtx.createAnalyser();
+          analyser.fftSize = 512;
+          source.connect(analyser);
+          const buf = new Uint8Array(analyser.frequencyBinCount);
+
+          const startTs = Date.now();
+          let heardSpeech = false;
+          let lastLoudTs = Date.now();
+
+          vadTimer = setInterval(() => {
+            if (recorder.state !== "recording") {
+              cleanupVad();
+              return;
+            }
+            analyser.getByteTimeDomainData(buf);
+            let sumSq = 0;
+            for (let i = 0; i < buf.length; i++) {
+              const norm = (buf[i] - 128) / 128;
+              sumSq += norm * norm;
+            }
+            const rms = Math.sqrt(sumSq / buf.length);
+            const now = Date.now();
+
+            if (rms > 0.018) {
+              heardSpeech = true;
+              lastLoudTs = now;
+            }
+
+            const elapsed = now - startTs;
+            const silenceDuration = now - lastLoudTs;
+
+            // Auto-stop 1.5s after user finishes speaking (or max 18s safety cap)
+            if (
+              (heardSpeech && elapsed > 1200 && silenceDuration > 1500) ||
+              elapsed > 18000
+            ) {
+              cleanupVad();
+              try {
+                recorder.stop();
+              } catch {
+                // ignore
+              }
+            }
+          }, 120);
+        }
+      } catch {
+        // If AudioContext unavailable, user still has manual Done button
+      }
+
       recorder.onstop = async () => {
+        cleanupVad();
         setIsListening(false);
         setInterimText("");
         stopMediaStream();
 
-        const blob = new Blob(audioChunksRef.current, {
-          type: mimeType || "audio/webm",
-        });
-        if (blob.size < 500) {
+        const actualMime = recorder.mimeType || mimeType || "audio/webm";
+        const ext = actualMime.includes("mp4")
+          ? "mp4"
+          : actualMime.includes("ogg")
+          ? "ogg"
+          : "webm";
+
+        const blob = new Blob(audioChunksRef.current, { type: actualMime });
+        if (blob.size < 600) {
           setVoiceError(
-            "Recording was too short. Hold and speak a full phrase."
+            "Recording was too short. Tap Mic and speak clearly."
           );
           return;
         }
@@ -278,12 +365,12 @@ export function useVoiceAssistant({
           voiceEngine === "groq" ||
             serverHasGroq ||
             customApiKey.startsWith("gsk_")
-            ? "Transcribing with Groq Whisper..."
+            ? "Understanding your voice..."
             : "Processing your voice..."
         );
         try {
           const form = new FormData();
-          form.append("audio", blob, "voice.webm");
+          form.append("audio", blob, `voice.${ext}`);
           form.append("language", language);
           form.append(
             "preferredProvider",
@@ -323,7 +410,7 @@ export function useVoiceAssistant({
             setInterimText("");
             setVoiceError(
               data.message ||
-                "Could not transcribe audio right now. Please check your Groq API key in Settings."
+                "Didn't understand clearly — tap Mic and speak close to the phone."
             );
           }
         } catch {
@@ -338,7 +425,7 @@ export function useVoiceAssistant({
       recorder.start(250);
       setSttMode("recorder");
       setIsListening(true);
-      setInterimText("Recording voice... tap Mic / Done when finished");
+      setInterimText("Listening... speak now (auto-sends when you finish)");
     } catch (err) {
       stopMediaStream();
       const msg = err instanceof Error ? err.name : "";

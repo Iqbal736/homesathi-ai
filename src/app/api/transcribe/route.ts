@@ -1,13 +1,39 @@
 import { NextRequest, NextResponse } from "next/server";
+import { getConfiguredEndpoints } from "@/lib/aiLoadBalancer";
 import { getLanguageOption } from "@/lib/languages";
 import { LanguageCode } from "@/lib/types";
 
 export async function GET() {
+  const endpoints = getConfiguredEndpoints();
   return NextResponse.json({
-    groqConfigured: Boolean(process.env.GROQ_API_KEY),
-    geminiConfigured: Boolean(process.env.GEMINI_API_KEY),
-    openaiConfigured: Boolean(process.env.OPENAI_API_KEY),
+    groqConfigured: endpoints.some((e) => e.provider === "groq"),
+    geminiConfigured: endpoints.some((e) => e.provider === "gemini"),
+    openaiConfigured: endpoints.some((e) => e.provider === "openai"),
   });
+}
+
+function getFileExtFromMime(mime?: string): string {
+  const m = (mime || "").toLowerCase();
+  if (m.includes("mp4") || m.includes("m4a") || m.includes("aac")) return "mp4";
+  if (m.includes("ogg")) return "ogg";
+  if (m.includes("wav")) return "wav";
+  if (m.includes("mpeg") || m.includes("mp3")) return "mp3";
+  return "webm";
+}
+
+function isNoiseHallucination(text: string): boolean {
+  const cleaned = text.trim().toLowerCase().replace(/[.!?।,]+/g, "");
+  if (!cleaned) return true;
+  const knownSilenceArtifacts = new Set([
+    "thank you",
+    "thanks for watching",
+    "thank you for watching",
+    "bye",
+    "you",
+    "subtitles by",
+    "amara org",
+  ]);
+  return knownSilenceArtifacts.has(cleaned);
 }
 
 export async function POST(req: NextRequest) {
@@ -16,79 +42,75 @@ export async function POST(req: NextRequest) {
     const audioFile = formData.get("audio") as File | null;
     const language = (formData.get("language") as LanguageCode) || "en-IN";
     const customApiKey = ((formData.get("customApiKey") as string) || "").trim();
-    const preferredProvider =
-      ((formData.get("preferredProvider") as string) || "auto").trim();
 
     if (!audioFile) {
       return NextResponse.json({ error: "No audio received" }, { status: 400 });
     }
 
     const langMeta = getLanguageOption(language);
+    const allEndpoints = getConfiguredEndpoints(customApiKey);
+    const groqKeys = Array.from(
+      new Set(allEndpoints.filter((e) => e.provider === "groq").map((e) => e.apiKey))
+    );
+    const geminiKey = allEndpoints.find((e) => e.provider === "gemini")?.apiKey;
+    const openaiKey = allEndpoints.find((e) => e.provider === "openai")?.apiKey;
 
-    const groqKey = customApiKey.startsWith("gsk_")
-      ? customApiKey
-      : preferredProvider === "groq" && customApiKey
-      ? customApiKey
-      : process.env.GROQ_API_KEY;
+    const ext = getFileExtFromMime(audioFile.type);
+    const uploadFilename = audioFile.name && audioFile.name.includes(".")
+      ? audioFile.name
+      : `voice.${ext}`;
 
-    const geminiKey =
-      customApiKey &&
-      !customApiKey.startsWith("gsk_") &&
-      !customApiKey.startsWith("sk-")
-        ? customApiKey
-        : process.env.GEMINI_API_KEY;
-
-    const openaiKey = customApiKey.startsWith("sk-")
-      ? customApiKey
-      : process.env.OPENAI_API_KEY;
-
-    // 1. Prioritize Groq Whisper (whisper-large-v3-turbo) for ultra-fast multilingual voice
-    if (groqKey) {
-      const whisperPrompts: Partial<Record<LanguageCode, string>> = {
-        "hi-IN": "नमस्ते, कृपया इसे स्पष्ट हिन्दी देवनागरी लिपि में लिखें।",
-        "mr-IN": "नमस्कार, कृपया स्पष्ट मराठी देवनागरी लिपीत लिहा.",
-        "bn-IN": "নমস্কার, দয়া করে স্পষ্ট বাংলায় লিখুন।",
-        "ta-IN": "வணக்கம், தெளிவான தமிழில் எழுதவும்.",
-        "te-IN": "నమస్కారం, స్పష్టమైన తెలుగులో రాయండి.",
-        "gu-IN": "નમસ્તે, કૃપા કરીને ગુજરાતીમાં સ્પષ્ટ લખો.",
-        "ar-SA": "مرحباً، يرجى الكتابة باللغة العربية الفصحى.",
+    // 1. Prioritize Groq Whisper (whisper-large-v3 for highest Indian/multilingual accuracy, turbo fallback)
+    for (const groqKey of groqKeys) {
+      // Natural vocabulary context hints (NOT instructions) so Whisper stays accurate on Indian home/food words
+      const vocabHints: Partial<Record<LanguageCode, string>> = {
+        "en-IN": "HomeSathi, roti, dal, paneer, tiffin, paratha, biryani, masala, kids homework, routine.",
+        "hi-IN": "नमस्ते, आज का खाना, रोटी, दाल, पनीर, टिफिन, बच्चों की पढ़ाई, होमवर्क, रूटीन।",
+        "mr-IN": "नमस्कार, स्वयंपाक, मुलांचा अभ्यास, डबा, भाजी, पोळी, दिनचर्या.",
+        "bn-IN": "নমস্কার, রান্না, বাচ্চাদের পড়াশোনা, টিফিন, ভাত, ডাল, রুটিন।",
+        "ta-IN": "வணக்கம், சமையல், குழந்தைகள் படிப்பு, டிபன், சாதம், ரசம்.",
+        "te-IN": "నమస్కారం, వంట, పిల్లల చదువు, టిఫిన్, అన్నం, పప్పు.",
+        "gu-IN": "નમસ્તે, રસોઈ, બાળકોનો અભ્યાસ, ટિફિન, રોટલી, દાળ.",
+        "ar-SA": "مرحباً، الطبخ، روتين المنزل، واجبات الأطفال، وصفة طعام.",
       };
-      const whisperForm = new FormData();
-      whisperForm.append("file", audioFile, "voice.webm");
-      whisperForm.append("model", "whisper-large-v3-turbo");
-      whisperForm.append("language", language.split("-")[0]);
-      if (whisperPrompts[language]) {
-        whisperForm.append("prompt", whisperPrompts[language]!);
-      }
 
-      const res = await fetch(
-        "https://api.groq.com/openai/v1/audio/transcriptions",
-        {
-          method: "POST",
-          headers: { Authorization: `Bearer ${groqKey}` },
-          body: whisperForm,
+      for (const model of ["whisper-large-v3", "whisper-large-v3-turbo"]) {
+        const whisperForm = new FormData();
+        whisperForm.append("file", audioFile, uploadFilename);
+        whisperForm.append("model", model);
+        whisperForm.append("language", language.split("-")[0]);
+        whisperForm.append("temperature", "0");
+        if (vocabHints[language]) {
+          whisperForm.append("prompt", vocabHints[language]!);
         }
-      );
 
-      if (res.ok) {
-        const data = await res.json();
-        if (data?.text) {
-          return NextResponse.json({
-            transcript: data.text.trim(),
-            provider: "groq-whisper",
-          });
-        }
-      } else {
-        const errText = await res.text().catch(() => "");
-        return NextResponse.json(
+        const res = await fetch(
+          "https://api.groq.com/openai/v1/audio/transcriptions",
           {
-            error: "GROQ_ERROR",
-            message: `Groq Whisper returned ${res.status}. Check that your Groq API key (gsk_...) is valid.${
-              errText ? "" : ""
-            }`,
-          },
-          { status: 400 }
+            method: "POST",
+            headers: { Authorization: `Bearer ${groqKey}` },
+            body: whisperForm,
+            signal: AbortSignal.timeout(15000),
+          }
         );
+
+        if (res.ok) {
+          const data = await res.json();
+          const text = (data?.text || "").trim();
+          if (text && !isNoiseHallucination(text)) {
+            return NextResponse.json({
+              transcript: text,
+              provider: `groq-${model}`,
+            });
+          }
+          return NextResponse.json(
+            {
+              error: "NO_SPEECH",
+              message: "Didn't catch clear speech — tap Mic and speak closer to your phone.",
+            },
+            { status: 422 }
+          );
+        }
       }
     }
 
@@ -96,7 +118,7 @@ export async function POST(req: NextRequest) {
     if (geminiKey) {
       const arrayBuf = await audioFile.arrayBuffer();
       const base64Audio = Buffer.from(arrayBuf).toString("base64");
-      const mimeType = audioFile.type || "audio/webm";
+      const mimeType = audioFile.type || `audio/${ext}`;
 
       const res = await fetch(
         `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(
@@ -138,7 +160,7 @@ export async function POST(req: NextRequest) {
     // 3. OpenAI Whisper
     if (openaiKey) {
       const whisperForm = new FormData();
-      whisperForm.append("file", audioFile, "voice.webm");
+      whisperForm.append("file", audioFile, uploadFilename);
       whisperForm.append("model", "whisper-1");
       whisperForm.append("language", language.split("-")[0]);
 
@@ -162,7 +184,7 @@ export async function POST(req: NextRequest) {
       {
         error: "NO_STT_KEY",
         message:
-          "Please paste your free Groq API key (gsk_...) in Settings or set GROQ_API_KEY in .env.local to use Groq Whisper voice.",
+          "Please paste your free Groq API key (gsk_...) in Settings or set GROQ_API_KEY in Vercel to use Groq Whisper voice.",
       },
       { status: 422 }
     );

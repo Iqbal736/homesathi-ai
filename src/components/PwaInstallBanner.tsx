@@ -21,11 +21,6 @@ export function PwaInstallBanner() {
       navigator.serviceWorker.register("/sw.js").catch(() => {});
     }
 
-    if (window.localStorage.getItem("homesathi_pwa_dismissed") === "1") {
-      setDismissed(true);
-      return;
-    }
-
     const isStandalone =
       window.matchMedia?.("(display-mode: standalone)").matches ||
       (window.navigator as unknown as { standalone?: boolean }).standalone === true;
@@ -49,11 +44,6 @@ export function PwaInstallBanner() {
 
   const dismiss = () => {
     setDismissed(true);
-    try {
-      window.localStorage.setItem("homesathi_pwa_dismissed", "1");
-    } catch {
-      // ignore
-    }
   };
 
   return (

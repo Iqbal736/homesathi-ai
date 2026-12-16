@@ -82,7 +82,7 @@ IMPORTANT RULES:
     ]
   }
 }
-If the user asks for N quiz questions (e.g. "give 10 questions"), put ALL N questions inside "kidsLesson.quizQuestions" (each with 3 options and correctIndex 0-2) AND summarize cleanly in "reply". Include an actionCard whenever the user asks about cooking/recipes/leftovers, teaching kids/homework/stories/quizzes, routines/schedules, or groceries! Category for groceries/ingredients must be one of: "Produce", "Dairy", "Pantry & Spices", "Snacks & Bakery", "Household".`;
+If the user asks for N quiz questions (e.g. "give 10 questions"), put ALL N questions inside "kidsLesson.quizQuestions" (each with 3 options and correctIndex 0-2) AND summarize cleanly in "reply". Include an actionCard whenever the user asks about cooking/recipes/meals/food/leftovers, teaching kids/homework/stories/quizzes, routines/schedules, or groceries! Whenever you suggest or recommend any food, dish, or meal, ALWAYS include an actionCard with "type": "recipe" populated with your top recommended dish ("title" as a clean, searchable dish name like "Paneer Butter Masala" or "Moong Dal Khichdi", plus ingredients and steps). Category for groceries/ingredients must be one of: "Produce", "Dairy", "Pantry & Spices", "Snacks & Bakery", "Household".`;
 }
 
 function normalizeText(str: string): string {

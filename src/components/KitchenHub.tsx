@@ -22,7 +22,7 @@ import {
   Volume2,
   Youtube,
 } from "lucide-react";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { GuestFestivalPanel } from "@/components/GuestFestivalPanel";
 import {
   getStapleStatus,
@@ -40,7 +40,17 @@ import {
   MealPlanDay,
   PantryStaple,
   RecipeData,
+  RecipeSearchResponse,
 } from "@/lib/types";
+
+export type KitchenSubTab =
+  | "video"
+  | "planner"
+  | "cook"
+  | "fridge"
+  | "guests"
+  | "refill"
+  | "grocery";
 
 interface KitchenHubProps {
   language: LanguageCode;
@@ -49,6 +59,10 @@ interface KitchenHubProps {
   kidsAges: string;
   customApiKey?: string;
   spokenSearchTrigger?: { text: string; nonce: number } | null;
+  requestedSubTab?: { tab: KitchenSubTab; nonce: number } | null;
+  savedVideoResult?: RecipeSearchResponse | null;
+  onVideoResultLoaded?: (res: RecipeSearchResponse) => void;
+  onVideoTriggerConsumed?: (nonce: number) => void;
   isListening: boolean;
   isSpeaking: boolean;
   onStartVoiceSearch: () => void;
@@ -91,6 +105,10 @@ export function KitchenHub({
   kidsAges,
   customApiKey,
   spokenSearchTrigger,
+  requestedSubTab,
+  savedVideoResult,
+  onVideoResultLoaded,
+  onVideoTriggerConsumed,
   isListening,
   isSpeaking,
   onStartVoiceSearch,
@@ -115,13 +133,24 @@ export function KitchenHub({
   onAskAiForRecipe,
   onScanFridgePhoto,
 }: KitchenHubProps) {
-  const [subTab, setSubTab] = useState<
-    "video" | "planner" | "cook" | "fridge" | "guests" | "refill" | "grocery"
-  >("video");
+  const [subTab, setSubTab] = useState<KitchenSubTab>(
+    requestedSubTab?.tab || "video"
+  );
   const dueStaplesCount = staples.filter((s) => getStapleStatus(s).dueSoon).length;
   const fridgePhotoRef = useRef<HTMLInputElement>(null);
   const [servings, setServings] = useState<number>(activeRecipe.servings || 4);
   const [stepIdx, setStepIdx] = useState(0);
+
+  useEffect(() => {
+    if (requestedSubTab?.tab) {
+      setSubTab(requestedSubTab.tab);
+    }
+  }, [requestedSubTab]);
+
+  useEffect(() => {
+    setServings(activeRecipe.servings || 4);
+    setStepIdx(0);
+  }, [activeRecipe]);
   const [selectedFridge, setSelectedFridge] = useState<string[]>([
     "Cooked Rice",
     "Potatoes",
@@ -269,6 +298,9 @@ export function KitchenHub({
           language={language}
           customApiKey={customApiKey}
           spokenSearchTrigger={spokenSearchTrigger}
+          savedResult={savedVideoResult}
+          onResultLoaded={onVideoResultLoaded}
+          onTriggerConsumed={onVideoTriggerConsumed}
           isListening={isListening}
           isSpeaking={isSpeaking}
           onStartVoiceSearch={onStartVoiceSearch}

@@ -2,6 +2,7 @@
 
 import {
   BookOpen,
+  BookOpenText,
   CalendarPlus,
   Camera,
   CheckCircle2,
@@ -52,6 +53,7 @@ interface ChatStudioProps {
   onStopSpeaking: () => void;
   onOpenVoiceOverlay: () => void;
   onOpenRecipeInCookMode: (recipe: RecipeData) => void;
+  onOpenRecipeSummary?: (recipe: RecipeData) => void;
   onAddGroceries: (
     items: { name: string; quantity: string; category: GroceryCategory }[]
   ) => void;
@@ -80,6 +82,7 @@ export function ChatStudio({
   onStopSpeaking,
   onOpenVoiceOverlay,
   onOpenRecipeInCookMode,
+  onOpenRecipeSummary,
   onAddGroceries,
   onAddRoutines,
   onAwardStar,
@@ -277,9 +280,17 @@ export function ChatStudio({
                   )}
 
                   <div className="flex flex-wrap gap-2 pt-1">
+                    {onOpenRecipeSummary && (
+                      <button
+                        onClick={() => onOpenRecipeSummary(msg.actionCard!.recipe!)}
+                        className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-terracotta-500 hover:bg-terracotta-600 text-white text-xs font-semibold transition"
+                      >
+                        <BookOpenText className="w-3.5 h-3.5" /> Open Recipe Summary
+                      </button>
+                    )}
                     <button
                       onClick={() => onOpenRecipeInCookMode(msg.actionCard!.recipe!)}
-                      className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-terracotta-500 hover:bg-terracotta-600 text-white text-xs font-semibold transition"
+                      className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-amber-50 hover:bg-amber-100 text-terracotta-700 border border-terracotta-200 text-xs font-semibold transition"
                     >
                       <ChefHat className="w-3.5 h-3.5" /> Start Voice Cook Mode
                     </button>

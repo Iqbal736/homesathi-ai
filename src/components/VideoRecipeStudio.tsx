@@ -54,6 +54,9 @@ interface VideoRecipeStudioProps {
   language: LanguageCode;
   customApiKey?: string;
   spokenSearchTrigger?: { text: string; nonce: number } | null;
+  savedResult?: RecipeSearchResponse | null;
+  onResultLoaded?: (res: RecipeSearchResponse) => void;
+  onTriggerConsumed?: (nonce: number) => void;
   isListening: boolean;
   isSpeaking: boolean;
   onStartVoiceSearch: () => void;
@@ -78,6 +81,9 @@ export function VideoRecipeStudio({
   language,
   customApiKey = "",
   spokenSearchTrigger,
+  savedResult = null,
+  onResultLoaded,
+  onTriggerConsumed,
   isListening,
   isSpeaking,
   onStartVoiceSearch,
@@ -88,11 +94,14 @@ export function VideoRecipeStudio({
   onAddGroceries,
   onLoadIntoCookMode,
 }: VideoRecipeStudioProps) {
-  const [query, setQuery] = useState("Paneer Butter Masala");
+  const [query, setQuery] = useState(
+    savedResult?.query || savedResult?.title || "Paneer Butter Masala"
+  );
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
-  const [result, setResult] = useState<RecipeSearchResponse | null>(null);
+  const [result, setResult] = useState<RecipeSearchResponse | null>(savedResult);
   const [activeStepIdx, setActiveStepIdx] = useState(0);
+  const handledTriggerNonceRef = useRef<number | null>(null);
 
   const playerHostRef = useRef<HTMLDivElement>(null);
   const playerRef = useRef<YTPlayerLike | null>(null);
@@ -123,22 +132,29 @@ export function VideoRecipeStudio({
           setErrorMsg(data.error || "Could not fetch recipe.");
           return;
         }
-        setResult(data as RecipeSearchResponse);
+        const typedData = data as RecipeSearchResponse;
+        setResult(typedData);
+        onResultLoaded?.(typedData);
       } catch {
         setErrorMsg("Network error searching recipes. Please try again.");
       } finally {
         setLoading(false);
       }
     },
-    [customApiKey, language]
+    [customApiKey, language, onResultLoaded]
   );
 
   useEffect(() => {
-    if (spokenSearchTrigger?.text) {
+    if (
+      spokenSearchTrigger?.text &&
+      spokenSearchTrigger.nonce !== handledTriggerNonceRef.current
+    ) {
+      handledTriggerNonceRef.current = spokenSearchTrigger.nonce;
       setQuery(spokenSearchTrigger.text);
+      onTriggerConsumed?.(spokenSearchTrigger.nonce);
       void runSearch(spokenSearchTrigger.text);
     }
-  }, [runSearch, spokenSearchTrigger]);
+  }, [onTriggerConsumed, runSearch, spokenSearchTrigger]);
 
   // Mount YouTube player (normal sound ON so user can watch comfortably)
   useEffect(() => {

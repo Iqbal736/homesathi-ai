@@ -17,7 +17,7 @@ import { ChatStudio } from "@/components/ChatStudio";
 import { HomeDashboard } from "@/components/HomeDashboard";
 import { InnovationsHub } from "@/components/InnovationsHub";
 import { KidsStudio } from "@/components/KidsStudio";
-import { KitchenHub } from "@/components/KitchenHub";
+import { KitchenHub, KitchenSubTab } from "@/components/KitchenHub";
 import { getStapleStatus } from "@/components/PantryRefillPanel";
 import { PwaInstallBanner } from "@/components/PwaInstallBanner";
 import { RoutineHub } from "@/components/RoutineHub";
@@ -49,6 +49,7 @@ import {
   MealPlanDay,
   PantryStaple,
   RecipeData,
+  RecipeSearchResponse,
   RoutineItem,
   RoutineSuggestion,
 } from "@/lib/types";
@@ -125,10 +126,45 @@ export default function HomeSathiApp() {
     text: string;
     nonce: number;
   } | null>(null);
+  const [pendingRecommendedDish, setPendingRecommendedDish] = useState<{
+    text: string;
+    nonce: number;
+  } | null>(null);
+  const [savedVideoRecipeResult, setSavedVideoRecipeResult] =
+    useState<RecipeSearchResponse | null>(null);
+  const [kitchenSubTabRequest, setKitchenSubTabRequest] = useState<{
+    tab: KitchenSubTab;
+    nonce: number;
+  } | null>(null);
   const [spokenIdeaQuery, setSpokenIdeaQuery] = useState<{
     text: string;
     nonce: number;
   } | null>(null);
+
+  const navigateToTab = useCallback(
+    (tab: AssistantModule) => {
+      if (tab === "kitchen" && pendingRecommendedDish) {
+        setSpokenDishQuery(pendingRecommendedDish);
+        setPendingRecommendedDish(null);
+        setKitchenSubTabRequest({ tab: "video", nonce: Date.now() });
+      }
+      setActiveTab(tab);
+    },
+    [pendingRecommendedDish]
+  );
+
+  const captureRecommendedRecipe = useCallback(
+    (actionCard?: ChatMessage["actionCard"]) => {
+      if (actionCard?.type === "recipe" && actionCard.recipe?.title) {
+        setActiveRecipe(actionCard.recipe);
+        setPendingRecommendedDish({
+          text: actionCard.recipe.title,
+          nonce: Date.now(),
+        });
+      }
+    },
+    [setActiveRecipe]
+  );
 
   const showToast = useCallback((msg: string) => {
     setToastMsg(msg);
@@ -215,6 +251,7 @@ export default function HomeSathiApp() {
         };
 
         setMessages((prev) => [...prev, botMsg]);
+        captureRecommendedRecipe(data.actionCard);
 
         if ((settings.autoSpeakReplies || voiceOverlayOpen) && speakFn) {
           speakFn(replyText, settings.language, () => {
@@ -240,6 +277,7 @@ export default function HomeSathiApp() {
       }
     },
     [
+      captureRecommendedRecipe,
       continuousVoice,
       messages,
       settings.autoSpeakReplies,
@@ -341,6 +379,7 @@ export default function HomeSathiApp() {
           actionCard: data.actionCard,
         },
       ]);
+      captureRecommendedRecipe(data.actionCard);
 
       if (settings.autoSpeakReplies) {
         voice.speak(replyText, settings.language);
@@ -527,7 +566,7 @@ export default function HomeSathiApp() {
               return (
                 <button
                   key={item.id}
-                  onClick={() => setActiveTab(item.id)}
+                  onClick={() => navigateToTab(item.id)}
                   className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold transition ${
                     active
                       ? "bg-white text-terracotta-600 shadow-sm"
@@ -603,7 +642,7 @@ export default function HomeSathiApp() {
             groceries={groceries}
             kidsStars={kidsStars}
             dueStaplesCount={staples.filter((s) => getStapleStatus(s).dueSoon).length}
-            onNavigate={setActiveTab}
+            onNavigate={navigateToTab}
             onOpenVoice={() => setVoiceOverlayOpen(true)}
             onStartQuickTimer={handleStartTimer}
             onQuickChat={(prompt) => {
@@ -641,6 +680,16 @@ export default function HomeSathiApp() {
             onOpenVoiceOverlay={() => setVoiceOverlayOpen(true)}
             onOpenRecipeInCookMode={(recipe) => {
               setActiveRecipe(recipe);
+              setPendingRecommendedDish(null);
+              setSpokenDishQuery({ text: recipe.title, nonce: Date.now() });
+              setKitchenSubTabRequest({ tab: "cook", nonce: Date.now() });
+              setActiveTab("kitchen");
+            }}
+            onOpenRecipeSummary={(recipe) => {
+              setActiveRecipe(recipe);
+              setPendingRecommendedDish(null);
+              setSpokenDishQuery({ text: recipe.title, nonce: Date.now() });
+              setKitchenSubTabRequest({ tab: "video", nonce: Date.now() });
               setActiveTab("kitchen");
             }}
             onAddGroceries={handleAddGroceries}
@@ -657,6 +706,12 @@ export default function HomeSathiApp() {
             kidsAges={settings.kidsAges}
             customApiKey={settings.customApiKey}
             spokenSearchTrigger={spokenDishQuery}
+            requestedSubTab={kitchenSubTabRequest}
+            savedVideoResult={savedVideoRecipeResult}
+            onVideoResultLoaded={setSavedVideoRecipeResult}
+            onVideoTriggerConsumed={(nonce) =>
+              setSpokenDishQuery((prev) => (prev?.nonce === nonce ? null : prev))
+            }
             isListening={voice.isListening}
             isSpeaking={voice.isSpeaking}
             onStartVoiceSearch={voice.startListening}
@@ -805,7 +860,7 @@ export default function HomeSathiApp() {
           return (
             <button
               key={item.id}
-              onClick={() => setActiveTab(item.id)}
+              onClick={() => navigateToTab(item.id)}
               className={`flex flex-col items-center justify-center gap-0.5 py-1.5 rounded-xl text-[10px] font-bold transition min-h-[46px] ${
                 active
                   ? "bg-terracotta-50 text-terracotta-600"
